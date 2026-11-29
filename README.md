@@ -34,7 +34,8 @@ from vpndetection_flask import lookup
 @app.route("/")
 def index():
     found = lookup()
-    return "Hello, VPN user" if found.result.is_vpn else "Hello"
+    vpn = found.result is not None and found.result.is_vpn
+    return "Hello, VPN user" if vpn else "Hello"
 ```
 
 A request your `skip` claims gets no answer, and `lookup()` is `None` for it.
