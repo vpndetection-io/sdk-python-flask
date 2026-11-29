@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.5 are described by their release commits.
 
+## 2.2.7 - 2026-11-29
+
+### Features
+
+- Require vpndetection 5.25.0: an answer without is_vpn reads, and a condition on it is a plan gap ([`3883aea`](https://github.com/vpndetection-io/sdk-python-flask/commit/3883aea1f7cd4377b38798db70515f6aa95e94bf))
+
 ## 2.2.6 - 2026-11-27
 
 ### Features
