@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.5 are described by their release commits.
 
+## 3.0.0 - 2026-11-29
+
+### Breaking changes
+
+- Require vpndetection 6.0.0: a capped lookup fails open and is logged once a minute ([`969191c`](https://github.com/vpndetection-io/sdk-python-flask/commit/969191c7c32b8e438f6ce4e1fd476f06cbbc61a1))
+
 ## 2.2.7 - 2026-11-29
 
 ### Features
