@@ -62,6 +62,10 @@ def describe() -> Any:
             "error_kind": found.error.kind if found and found.error else None,  # type: ignore[attr-defined]
             "has_result": bool(found and found.result is not None),
             "attached": found is not None,
+            "crawler": found.crawler if found else None,
+            "verdict": found.result.user_agent.verdict
+            if found and found.result and found.result.user_agent
+            else None,
         }
     )
 
@@ -86,6 +90,17 @@ def get(
 
 def fixed_ip(_request: Any) -> str:
     return PUBLIC_IP
+
+
+def assert_attached(case: dict[str, Any], body: dict[str, Any], client: Any, ip: str) -> None:
+    """The extension looked ``ip`` up and attached the answer: a case expecting no block
+    passes with the extension removed unless this holds."""
+    assert body["attached"] is True and body["ip"] == ip, case["why"]
+    assert body["error"] is None, case["why"]
+    if "bogon" in case:
+        assert body["is_bogon"] is True and client.asked == [], case["why"]
+    else:
+        assert body["has_result"] is True and client.asked == [ip], case["why"]
 
 
 def test_enriches_the_request_and_leaves_the_decision_to_the_app() -> None:
@@ -361,7 +376,7 @@ def test_corpus_conditions(case: dict[str, Any]) -> None:
     ip = case.get("bogon") or case["body"]["ip"]
     client = serving({k: v for k, v in (case.get("body") or {}).items() if k != "ip"})
     warnings: list[str] = []
-    status, _ = get(
+    status, body = get(
         app_with(
             client=client,
             ip_selector=lambda _request, ip=ip: ip,
@@ -370,6 +385,8 @@ def test_corpus_conditions(case: dict[str, Any]) -> None:
         )
     )
     assert status == (403 if case["expect"]["blocked"] else 200), case["why"]
+    if not case["expect"]["blocked"]:
+        assert_attached(case, body, client, ip)
     reported = [w for w in warnings if "does not include" in w]
     assert len(reported) == (1 if case["expect"]["missing"] else 0), case["why"]
     for member in case["expect"]["missing"]:
@@ -493,8 +510,10 @@ def test_corpus_conditions_through_block_if(case: dict[str, Any]) -> None:
         ip_selector=lambda _request, ip=ip: ip,
         guard={"condition": case["condition"], "on_warn": warnings.append},
     )
-    status, _ = get(app, url="/guarded")
+    status, body = get(app, url="/guarded")
     assert status == (403 if case["expect"]["blocked"] else 200), case["why"]
+    if not case["expect"]["blocked"]:
+        assert_attached(case, body, client, ip)
     reported = [w for w in warnings if "does not include" in w]
     assert len(reported) == (1 if case["expect"]["missing"] else 0), case["why"]
     for member in case["expect"]["missing"]:
@@ -594,13 +613,20 @@ def readme_app(**options: Any) -> Flask:
     )
 
 
-def visit(app: Flask, user_agent: str | None, url: str = "/", peer: str = PUBLIC_IP) -> int:
+def visit_body(
+    app: Flask, user_agent: str | None, url: str = "/", peer: str = PUBLIC_IP
+) -> tuple[int, dict[str, Any]]:
+    """One request's status and the view's account of what the extension attached."""
     client = app.test_client()
     # The test client sends a User-Agent of its own unless told otherwise.
     client.environ_base.pop("HTTP_USER_AGENT", None)
     headers = {} if user_agent is None else {"User-Agent": user_agent}
     response = client.get(url, headers=headers, environ_base={"REMOTE_ADDR": peer})
-    return response.status_code
+    return response.status_code, response.get_json()
+
+
+def visit(app: Flask, user_agent: str | None, url: str = "/", peer: str = PUBLIC_IP) -> int:
+    return visit_body(app, user_agent, url, peer)[0]
 
 
 @pytest.fixture
@@ -646,7 +672,12 @@ def test_a_verified_crawler_passes_a_condition_it_meets_and_no_other_does(
     if url == "/":
         options["block_condition"] = {"is_hosting": True}
 
-    assert visit(readme_app(**options), GOOGLEBOT, url=url) == status
+    got, body = visit_body(readme_app(**options), GOOGLEBOT, url=url)
+    assert got == status
+    if verdict == "verified":
+        assert body["attached"] is True and body["ip"] == PUBLIC_IP
+        assert body["has_result"] is True and body["error"] is None
+        assert body["verdict"] == "verified" and body["crawler"] is True
 
 
 @pytest.mark.usefixtures("key")
@@ -697,6 +728,9 @@ def test_a_bogon_peer_with_a_crawlers_agent_is_no_plan_gap(
         **options,
     )
 
-    assert visit(app, GOOGLEBOT, url=url, peer=peer) == 200
+    status, body = visit_body(app, GOOGLEBOT, url=url, peer=peer)
+    assert status == 200
+    assert body["attached"] is True and body["ip"] == peer and body["is_bogon"] is True
+    assert body["has_result"] is True and body["error"] is None
     assert sent == [], "a bogon reached the API"
     assert [w for w in warnings if "does not include" in w] == []
