@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.5 are described by their release commits.
 
+## 3.0.2 - 2026-12-01
+
+### Features
+
+- Require vpndetection 6.2.0: every request names the SDK in its User-Agent ([`846da50`](https://github.com/vpndetection-io/sdk-python-flask/commit/846da508ab84e03bf01f5f0df49327daac22a0f4))
+
 ## 3.0.1 - 2026-11-29
 
 ### Features
