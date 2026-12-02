@@ -16,10 +16,8 @@ from typing import Any
 import httpx
 import pytest
 import vpndetection
-from flask import Flask, g, jsonify
+from flask import Flask, jsonify
 from vpndetection import VPNDetection as Client
-from vpndetection.middleware import Lookup
-from vpndetection.models import to_result
 
 from vpndetection_flask import (
     VPNDetection,
@@ -428,11 +426,26 @@ def test_block_if_on_blocked_replaces_the_refusal() -> None:
 
 def test_block_if_lets_a_skipped_request_through() -> None:
     vpn = serving({"is_vpn": True})
-    app = app_with(client=vpn, ip_selector=fixed_ip, skip=lambda request: True)
+    app = app_with(
+        client=vpn,
+        ip_selector=fixed_ip,
+        skip=lambda request: request.headers.get("X-Skip") == "1",
+    )
+    # The request the skip does not claim is classified, whatever the view does with it: a
+    # skip test that ran with no extension at all would pass on the claimed request alone.
+    status, body = get(app)
+    assert status == 200
+    assert body["attached"] is True and body["is_vpn"] is True and body["ip"] == PUBLIC_IP
+    assert vpn.asked == [PUBLIC_IP]
     status, body = get(app, url="/guarded")
+    assert status == 403
+    assert body == {"error": "access denied"}
+    assert vpn.asked == [PUBLIC_IP, PUBLIC_IP]
+
+    status, body = get(app, headers={"X-Skip": "1"}, url="/guarded")
     assert status == 200
     assert body["attached"] is False
-    assert vpn.asked == []
+    assert vpn.asked == [PUBLIC_IP, PUBLIC_IP], "the claimed request looked nothing up"
 
 
 def test_block_if_fails_open_unless_told_to_fail_closed() -> None:
@@ -486,18 +499,22 @@ def test_block_if_guards_an_async_view() -> None:
 
     guarded = block_if({"is_vpn": True})(checkout)
     assert asyncio.iscoroutinefunction(guarded)
-    app = app_with()
     for is_vpn, expected in ((True, 403), (False, 200)):
+        client = serving({"is_vpn": is_vpn})
+        app = app_with(client=client, ip_selector=fixed_ip)
         with app.test_request_context("/"):
-            g.vpndetection = Lookup(
-                blocked=False,
-                ip=PUBLIC_IP,
-                result=to_result({"ip": PUBLIC_IP, "is_vpn": is_vpn}),
-            )
+            # The extension classifies the request, and the wrapper judges that answer: a
+            # `Lookup` set by hand here would let the test pass with no extension at all.
+            assert app.preprocess_request() is None
+            found = lookup()
+            assert found is not None and found.result is not None
+            assert found.ip == PUBLIC_IP and found.result.is_vpn is is_vpn
+            assert client.asked == [PUBLIC_IP]
             answer = asyncio.run(guarded())
             status = answer.status_code if expected == 403 else 200
             assert status == expected
             assert (answer == "served") is (expected == 200)
+            assert client.asked == [PUBLIC_IP], "the wrapper made no lookup of its own"
 
 
 @pytest.mark.parametrize("case", MIDDLEWARE["conditions"], ids=lambda c: c["name"])
