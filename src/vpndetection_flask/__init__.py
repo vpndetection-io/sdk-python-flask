@@ -166,11 +166,11 @@ class VPNDetection:
     refuses a crawler the answer verifies, here or in :func:`block_if`.
 
     Without a ``block_condition`` this only enriches the request and never refuses one,
-    leaving the decision to your own views. A lookup that fails - network, quota, an
-    outage of ours - lets the request through and records why on ``lookup().error``,
-    unless you set ``fail_closed``. A capped lookup is a failed one: the error is
-    ``quota_exceeded``, no answer is attached, and it is logged at error level at most once
-    a minute.
+    leaving the decision to your own views. A lookup that fails - network, a spent quota,
+    an outage of ours - lets the request through and records why on ``lookup().error``,
+    unless you set ``fail_closed``. A spent quota is ``quota_exceeded`` with no answer
+    attached; an answer carrying ``cap_reached`` true fails the same way, and is logged at
+    error level at most once a minute.
     """
 
     def __init__(
