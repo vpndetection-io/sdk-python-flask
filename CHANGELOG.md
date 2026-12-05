@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.5 are described by their release commits.
 
+## 3.0.6 - 2026-12-05
+
+### Features
+
+- Require vpndetection 6.3.0: ISP Proxy IP, and a spent quota logged once a minute ([`1e3ef12`](https://github.com/vpndetection-io/sdk-python-flask/commit/1e3ef12f0279bd4de16d9aa2baa9ffeb4cce0b9e))
+
 ## 3.0.5 - 2026-12-02
 
 ### Fixes
