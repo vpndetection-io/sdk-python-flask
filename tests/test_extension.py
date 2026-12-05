@@ -11,6 +11,8 @@ import asyncio
 import json
 import os
 import pathlib
+import socket
+import threading
 from typing import Any
 
 import httpx
@@ -18,6 +20,7 @@ import pytest
 import vpndetection
 from flask import Flask, jsonify
 from vpndetection import VPNDetection as Client
+from werkzeug.serving import make_server
 
 from vpndetection_flask import (
     VPNDetection,
@@ -438,6 +441,45 @@ def test_depth_counts_trusted_hops_from_the_right() -> None:
         {"X-Forwarded-For": f"{PUBLIC_IP}, 70.41.3.18, 150.172.238.178"},
     )
     assert client.asked == ["150.172.238.178"]
+
+
+def raw_get(app: Flask, lines: list[str]) -> tuple[int, dict[str, Any]]:
+    """``GET /`` through werkzeug's own server, over a socket, sending each of ``lines`` as a
+    header line of its own. The test client builds its environ from a mapping, so the second
+    line of a header replaces the first there and it can never carry two."""
+    server = make_server("127.0.0.1", 0, app)
+    worker = threading.Thread(target=server.handle_request)
+    worker.start()
+    try:
+        head = "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+        sent = (head + "".join(f"{line}\r\n" for line in lines) + "\r\n").encode()
+        with socket.create_connection(("127.0.0.1", server.server_port), timeout=10) as sock:
+            sock.sendall(sent)
+            answer = b""
+            while chunk := sock.recv(65536):
+                answer += chunk
+    finally:
+        worker.join(10)
+        server.server_close()
+    headers, _, payload = answer.partition(b"\r\n\r\n")
+    return int(headers.split(b" ", 2)[1]), json.loads(payload)
+
+
+# A repeated header is one list (RFC 9110 5.3): the visitor's own line first, the proxy's second.
+# The WSGI server joins the lines into one ``HTTP_X_FORWARDED_FOR`` before Flask sees them
+# (werkzeug's, with a comma), and ``request.headers`` reads that.
+def test_a_repeated_x_forwarded_for_is_one_list_the_proxys_entry_last() -> None:
+    lines = ["X-Forwarded-For: 9.9.9.9", f"X-Forwarded-For: {PUBLIC_IP}"]
+    client = serving({"is_vpn": False})
+    status, body = raw_get(app_with(client=client, ip_selector=xff_ip_selector(1)), lines)
+    assert status == 200
+    assert body["ip"] == PUBLIC_IP, "depth 1 is the proxy's entry, not the visitor's first line"
+    assert client.asked == [PUBLIC_IP]
+
+    # Both lines arrived: one counted past the proxy's is the visitor's, so neither was dropped.
+    both = serving({"is_vpn": False})
+    _, body = raw_get(app_with(client=both, ip_selector=xff_ip_selector(2)), lines)
+    assert body["ip"] == "9.9.9.9" and both.asked == ["9.9.9.9"]
 
 
 def test_a_private_client_address_is_answered_locally_and_never_blocks() -> None:
