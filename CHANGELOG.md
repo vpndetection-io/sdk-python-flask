@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.5 are described by their release commits.
 
+## 3.0.8 - 2026-12-21
+
+### Fixes
+
+- Require vpndetection 6.3.2: its dependencies are floored past their advisories ([`c95b712`](https://github.com/vpndetection-io/sdk-python-flask/commit/c95b7126f43c02e00dceba049a1d803dd2afe063))
+
 ## 3.0.7 - 2026-12-13
 
 ### Fixes
