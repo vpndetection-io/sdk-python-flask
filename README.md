@@ -3,9 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/vpndetection-flask.svg)](https://pypi.org/project/vpndetection-flask/)
 [![license](https://img.shields.io/pypi/l/vpndetection-flask.svg)](LICENSE)
 
-The official Flask extension for the [VPNDetection](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask) API: it checks each visitor's IP for VPN, Tor and proxy use, and can block them with a 403.
-
-It classifies the visitor behind each request: VPN, residential proxy, Tor, hosting, CDN or relay. Then it hands the answer to your code. Blocking is opt-in.
+Know in a Flask view whether the visitor is behind a VPN, Tor or a proxy, and guard the views that matter with a decorator. The official Flask extension of [VPNDetection](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask): it looks each address up, keeps the answer for an hour, and refuses only those you name.
 
 ## Getting Started
 
@@ -13,137 +11,176 @@ It classifies the visitor behind each request: VPN, residential proxy, Tor, host
 pip install vpndetection-flask
 ```
 
-Requires Python 3.11 or newer.
-
-**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask) and pass it in. A free key returns the core fields on its organization's quota: `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname`, country-level `location` and `asn`. Every lookup your app makes counts against that quota, and past it each lookup fails with `quota_exceeded` until the quota resets. A paid plan answers more fields, at the volume you need ([pricing](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask)).
+You need Python 3.11 and Flask 3, or newer, and a [free API key](https://app.vpndetection.io/auth/signup?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask) in `VPNDETECTION_API_KEY`; no card is asked for. This app collects signatures for a petition, where one person with a VPN can sign as a hundred:
 
 ```python
 import os
 
-from flask import Flask
-from vpndetection_flask import VPNDetection
+from flask import Flask, jsonify
+from vpndetection_flask import VPNDetection, lookup
 
 app = Flask(__name__)
 VPNDetection(app, api_key=os.environ["VPNDETECTION_API_KEY"])
-```
-
-`init_app(app)` is supported for the application-factory pattern.
-
-```python
-from vpndetection_flask import lookup
 
 
-@app.route("/")
-def index():
+def decide():
     found = lookup()
-    vpn = found.result is not None and found.result.is_vpn
-    return "Hello, VPN user" if vpn else "Hello"
+    result = found.result if found else None
+    if result is None:
+        app.logger.error("signer not checked: %r", found.error if found else "skipped")
+        return "record"
+    if result.is_relay:
+        return "allow"
+    if result.is_tor or result.is_vpn:
+        return "ask"
+    return "allow"
+
+
+@app.post("/petitions/<int:petition>/sign")
+def sign(petition):
+    outcome = decide()
+    if outcome == "ask":
+        return jsonify(signed=False, next="open the link we mailed you"), 202
+    return jsonify(signed=True, checked=outcome != "record")
 ```
 
-A request your `skip` claims gets no answer, and `lookup()` is `None` for it.
+A signature from a VPN counts once its owner has opened the link in an email. That costs an honest signer a minute, and somebody signing as a hundred people a hundred mailboxes. Signers on iCloud Private Relay are let through first, since people turn that on for every site they visit and not for your petition. With no result, the signature counts, your log says why, and the reply is marked `checked: false`.
 
-By default nothing is blocked. Every request gets an answer and your own code decides what to do with it, since whether a VPN visitor is a problem depends on what they're doing.
-
-## Blocking
-
-Pass a `block_condition` and a matching request is answered with `403` and never reaches your code.
+Flask's test client can sign from any address, so you see both answers before you deploy:
 
 ```python
-block_condition = {"is_vpn": True}
+client = app.test_client()
+for address in ["146.70.236.144", "128.100.5.23"]:
+    seen = client.post("/petitions/7/sign", environ_overrides={"REMOTE_ADDR": address})
+    print(address, seen.status_code)
 ```
 
-A condition is written in the shape of a result, keyed by the same names the API uses, and only the members you name are considered. That lets it reach the evidence, not just the flags:
+```text
+146.70.236.144 202
+128.100.5.23 200
+```
+
+The first is IVPN in Singapore, the second the University of Toronto. From your own browser everything looks clean: `127.0.0.1` is answered without a lookup, and a line in the log says so.
+
+## Put ProxyFix on first
+
+`request.remote_addr` is what gets looked up, and behind nginx or a load balancer that is the proxy. Nobody is ever on a VPN then, and nothing breaks, which is why this mistake lives long. The sign of it is a warning from the `vpndetection` logger, on a server, about a client address that is not public. A proxy with a public address, such as a CDN's, doesn't even cause that.
+
+Werkzeug has the cure:
 
 ```python
-{"is_vpn": True, "vpn": {"provider": "nordvpn"}}  # one provider
-{"is_resproxy": True, "resproxy": {"hits": {"gte": 5}}}  # a numeric threshold
-{"vpn": {"confidence": ["high", "medium"]}}  # any of these
-[{"is_tor": True}, {"is_resproxy": True}]  # a list is OR
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
 ```
 
-Values are matched by equality, strings without regard to case. A list means any-of. A dict of `gte`/`gt`/`lte`/`lt` compares numbers, and every bound you give must hold, so two of them are a range. A member the answer holds as a list (`web`, `pubproxy.protocols`, `bittorrent.clients`, `bot.agents`, `bot.categories`) matches when any one element does: `{"pubproxy": {"protocols": "socks5"}}` blocks a proxy that speaks SOCKS5 among others, and an object term such as `{"web": {"port": 443}}` must match a single row. Members set to `False` or `None` are ignored, so a condition states the signals you act on; one that constrains nothing would match every request, and is refused when the middleware is built rather than silently blocking all your traffic. A condition on `is_bot` or `asn.type` with a free key is reported as a member your plan does not include and never matches.
+`x_for` is how many proxies of yours a request passes, and every other part of Flask that asks for the visitor's address is right from then on as well. Count them exactly. With `1` behind two proxies, you look up the outer proxy. With `2` behind one, you look up the proxy for most people and, for somebody who sends an `X-Forwarded-For` of their own, whatever they wrote in it. The same goes for anyone who reaches the app around the proxy, so bind it where only the proxy can connect. And check that the proxy writes the header at all: nginx passes on whatever the visitor sent until you [tell it to add its own entry](https://docs.vpndetection.io/get-started/visitor-address?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask).
 
-Replace the refusal with `on_blocked`.
+If your CDN puts the visitor in a header of its own, you can read that instead: `ip_selector=header_ip_selector("CF-Connecting-IP")`, imported from `vpndetection_flask`. It believes the header from any connection, so the CDN has to be the only way in. `xff_ip_selector(1)` reads `X-Forwarded-For` for this extension alone, and a function of your own takes the request and returns an address.
 
-### Letting verified crawlers through
+## Create it outside the app factory
 
-`allow_bots=True` sends each request's own `User-Agent` header with its lookup when it names a crawler, and a request whose answer verifies that crawler, `lookup().result.user_agent.verdict == "verified"`, is never refused, by `block_condition` or by `block_if`; the answer is still attached. Any other agent, or none, is not sent, since its verdict could only be `not_bot`. One address is looked up with at most four crawler agents an hour: past those its lookup sends none, and a request passes as a crawler only where the answer's `bot.verified` is true. It is off by default, which keeps one cached answer per address rather than one per agent.
+With `create_app()`, keep the extension at module level and hand it each app. Its cache and its connections are then shared:
 
 ```python
-VPNDetection(
-    app,
-    api_key=os.environ["VPNDETECTION_API_KEY"],
-    block_condition={"is_hosting": True},
-    allow_bots=True,
-)
+visitors = VPNDetection(api_key=os.environ["VPNDETECTION_API_KEY"])
+
+
+def create_app():
+    app = Flask(__name__)
+    visitors.init_app(app)
+    return app
 ```
 
-With it on, a condition can name the verdict, refusing a forged crawler: `{"user_agent": {"verdict": "spoofed"}}`. Not every plan answers the verdict ([pricing](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask)): on a key whose plan does not, no crawler is let through, and the middleware warns once when that happens. `bot` and `is_bot` are not on every plan either, so a key whose plan lacks them gets no bot pass.
+Call `init_app` before you register a `before_request` of your own that reads `lookup()`, since Flask runs them in that order. A Celery task has no visitor, so give it the address and use the [`vpndetection`](https://docs.vpndetection.io/integrations/python?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask) library there.
 
-### Blocking one view
+## Guard a view, a blueprint or all of it
 
-`block_condition` applies to every view. To refuse a visitor on some views only, decorate them below the route, sync or async:
+`block_if` answers `403` to a visitor who matches. No second lookup is made for it. It goes **below** the route:
 
 ```python
 from vpndetection_flask import block_if
 
 
-@app.get("/checkout")
-@block_if({"is_vpn": True})
-def checkout(): ...
+@app.get("/petitions/<int:petition>/signers")
+@block_if({"is_tor": True})
+def signers(petition): ...
 ```
 
-`block_if` takes the same condition, `on_blocked`, `fail_closed` and `on_missing_field`. It judges the answer the extension already attached, so a visitor is looked up once however many views check them, and it warns once for a member your plan doesn't include. A request `skip` claimed reaches the view. The extension still has to be registered: on an app without it, a decorated view raises `RuntimeError` instead of letting everyone through.
+Above the route, Flask has already stored the unguarded view. The check never runs and nothing complains.
 
-## Where the client address comes from
-
-Get this setting right, or none of the above works.
-
-By default the extension uses `request.remote_addr`, which is the socket peer unless you have wrapped the app in werkzeug's `ProxyFix`. Behind a load balancer without it, every visitor looks like the load balancer, and that is the address that gets checked: VPN visitors pass unnoticed, and if it is a hosting address, a hosting rule blocks everyone. A load balancer in your own network usually has a private address, which the extension answers locally without a lookup, flagging nobody and logging a warning. Adding `ProxyFix` is Flask's own answer and everything else here follows from it. It counts proxies from the right (`x_for=1` believes the last `X-Forwarded-For` entry), so it is right only when the app cannot be reached except through those proxies: anyone who connects to the app directly writes that entry themselves.
-
-For an edge that writes the address into its own header, name the header:
+A blueprint takes the same decorator on an empty `before_request`:
 
 ```python
-from vpndetection_flask import header_ip_selector
+from flask import Blueprint
 
-ip_selector = header_ip_selector("CF-Connecting-IP")  # or True-Client-IP, or your own
+organizers = Blueprint("organizers", __name__, url_prefix="/organizers")
+
+
+@organizers.before_request
+@block_if([{"is_tor": True}, {"is_vpn": True}])
+def no_hidden_organizers():
+    pass
 ```
 
-That header is read from every connection, whatever your proxy settings, so name it only when your edge is the one way in: let only its published address ranges reach the app, or have your own proxy drop the header from every other connection. Otherwise a visitor who reaches the app directly picks the address that gets looked up.
+For the whole app, pass `block_condition={"is_tor": True}` to `VPNDetection`. A list, as above, refuses whoever matches any of its conditions; inside one condition everything has to match, as in `{"is_vpn": True, "location": {"country": "SG"}}`. `False` counts for nothing in a condition, so "servers, but not relays" is a job for `decide`. What else fits in one is in [Block VPN and Tor traffic](https://docs.vpndetection.io/get-started/web-apps?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask).
 
-`xff_ip_selector()` reads `X-Forwarded-For` directly. The left-most entry is whatever the caller sent, since proxies append to that header, so trust it only when an edge you control overwrites it. If you know how many proxies sit in front, count from the right instead: `xff_ip_selector(1)` is the address your nearest proxy saw.
+To refuse in your own words, `on_blocked` gets the lookup and returns what a view would: `lambda found: (render_template("no_tor.html"), 403)`. With `lambda found: abort(403)` your app's own error page answers.
 
-Anything else, pass your own callable. It receives the request and returns an address.
+## Leave out the endpoints nobody abuses
 
-If the address resolves to a private one, the middleware says so once through the `vpndetection` logger. That is expected on localhost and is the signal to fix your configuration anywhere else.
-
-## When a lookup fails
-
-The request is let through, and the reason is recorded on the answer's `error`. Our outage should not become yours, so a network failure, a spent quota or a rejected key all fail open. Pass `fail_closed=True` to block instead.
-
-A key whose organization's quota is spent, or a paid key past its overage cap, fails the lookup too: the client library raises `quota_exceeded`, a `429` that lasts until the quota resets. The middleware attaches nothing, evaluates no `block_condition`, and lets the request through (or refuses it under `fail_closed`), the reason on the answer's `error`, and says so on the `vpndetection` logger at error level, naming `quota_exceeded`, at most once a minute. An answer whose `cap_reached` is true (none is served today) fails the same way, as a `CappedAnswerError` whose `result` holds the answer. Private addresses are answered locally and never fail, so this will not lock you out in development.
-
-## Cost and latency
-
-Answers are cached for an hour, so a returning visitor costs nothing, and private addresses never leave the process. A cache miss is one request to our API, bounded at 2.5 seconds by default and not retried: on a request path, failing open fast beats holding a visitor while we retry. Both are adjustable, as is the cache, through a `vpndetection` client you build yourself and pass as `client`.
-
-Skip what you do not care about:
+Flask sends images, wrong URLs and the front page past the extension too, and each new address on any of them is a lookup. By the time `skip` is asked, the endpoint is known:
 
 ```python
-skip = lambda request: request.path.startswith("/static")
+VPNDetection(
+    app,
+    api_key=os.environ["VPNDETECTION_API_KEY"],
+    skip=lambda request: request.endpoint not in {"sign", "signers"},
+)
 ```
 
-Beyond a few million distinct visitors a day, stop calling the API per request: [download the dataset](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask#databases) and look addresses up locally instead.
+`lookup()` is `None` on what you skip, and `block_if` lets such a request in, so add a view here when you guard it.
 
-## Absent is not false
+## Don't refuse Google along with the bots
 
-A free key's answers leave out `is_hosting`, `is_cdn`, the five proxy flags, `is_bot`, the carrier, satellite and service flags, `bot`, `company` and `abuse`, the city and region, the AS's `type`, and of the detail behind each flag they carry only Tor's and relay's. A field your plan does not include is `None`, which means "not in your plan" rather than "checked, and no". The AS's `type` and `is_vpn` are `None` the same way when an answer leaves them out, never `""` or `False`, and a `block_condition` on one never matches such an answer: the middleware reports it as a member the plan does not include.
+A condition on `is_hosting` catches scrapers and Googlebot alike (and most relays, so leave it to `decide` where people sign). `allow_bots=True` sends the `User-Agent` of anything that says it is a crawler, and lets it pass every condition if the address really is that crawler's (`user_agent.verdict` is `"verified"`). The flag and the verdict come with [some paid plans](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask). If yours lacks the verdict, all crawlers stay refused and you get a warning. An address has at most four crawler names looked up in an hour, so nobody runs your quota down by inventing them.
+
+## If the lookup fails
+
+The view runs as usual, with `lookup().result` empty and the reason in `lookup().error`. That is the right default for a petition and the wrong one for the organizers' pages. `fail_closed=True`, on the extension or on one `block_if`, refuses until answers come back. [Before you go live](https://docs.vpndetection.io/get-started/production?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask) goes through the cases.
+
+Once your quota is used, every lookup fails that way, and the extension logs `quota_exceeded` as an error, once a minute at most. **It logs no other failure.** With a revoked key, everybody on a VPN signs as before and the only trace is the line that `decide` writes, with `unauthorized` in it. Set an alert on both words.
+
+## What each signature waits for
+
+At most 2.5 seconds, and only the first time that address turns up in an hour. A failed lookup isn't tried again while somebody is waiting. The cache belongs to the process, so each worker asks for itself. If you would rather ask nobody, [use a file](https://docs.vpndetection.io/get-started/api-or-database?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask).
+
+## Arguments of VPNDetection
+
+| Argument | If you leave it out |
+| --- | --- |
+| `api_key` | set it, or pass `client`, a `VPNDetection` from the `vpndetection` library with settings of your own |
+| `base_url` | our API answers. A stand-in of yours is handy to [rehearse a failure](https://docs.vpndetection.io/get-started/production?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask) |
+| `ip_selector` | `request.remote_addr` is looked up |
+| `skip` | every request is looked up |
+| `block_condition` | nobody is refused |
+| `on_blocked` | a refusal is `403` with `{"error": "access denied"}` |
+| `fail_closed` | a failed lookup lets the visitor in |
+| `allow_bots` | a crawler is judged like anybody else |
+| `timeout`, `retries` | 2.5 seconds, no second try |
+| `on_missing_field` | `"warn"`: a condition on a field your plan lacks is logged once. `"raise"` turns it into an error on each request, `"ignore"` says nothing |
+| `on_warn` | warnings go to the `vpndetection` logger |
+
+A misspelled name raises `TypeError` when the app is built, and a condition that would match everybody, such as `{}`, raises `ValueError`.
+
+## What None says
+
+The field isn't part of your plan, and a condition on it matches nobody. The log names a flag or an object you can't have. About a detail missing inside an object, such as `vpn.confidence` on some paid plans, it is silent, so [look at an answer to your own key](https://docs.vpndetection.io/get-started/plans-and-fields?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask#a-missing-field-is-not-false) before you rely on one.
 
 ```python
-lookup().result.is_hosting  # None when your plan does not include it
+lookup().result.is_resproxy  # None on a free key
+lookup().result.is_vpn  # True or False
 ```
-
-A `block_condition` naming a member your plan does not serve can never match, so the middleware warns once instead of failing silently. Pass `on_missing_field="raise"` to make it an error.
 
 ## Other Libraries
 
