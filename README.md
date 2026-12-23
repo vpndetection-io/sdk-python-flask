@@ -92,7 +92,7 @@ def create_app():
     return app
 ```
 
-Call `init_app` before you register a `before_request` of your own that reads `lookup()`, since Flask runs them in that order. A Celery task has no visitor, so give it the address and use the [`vpndetection`](https://docs.vpndetection.io/integrations/python?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask) library there.
+Call `init_app` before you register a `before_request` of your own that reads `lookup()`, since Flask runs them in that order. A Celery task has no visitor, so give it the address and use the [`vpndetection`](https://docs.vpndetection.io/sdks/python?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask) library there.
 
 ## Guard a view, a blueprint or all of it
 
