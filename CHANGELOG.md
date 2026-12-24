@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.5 are described by their release commits.
 
+## 3.0.11 - 2026-12-24
+
+### Fixes
+
+- A refused visitor stays refused when on_blocked returns nothing ([`6e816b8`](https://github.com/vpndetection-io/sdk-python-flask/commit/6e816b8422af56f513dac2f3e6aed37956c61747))
+- An on_blocked that cannot be called is refused where it is set ([`bc28fb3`](https://github.com/vpndetection-io/sdk-python-flask/commit/bc28fb358b2ff7830f1a546d598654e1ce63b99d))
+- Require vpndetection 6.4.0: a failed lookup and a missing key are logged ([`8188807`](https://github.com/vpndetection-io/sdk-python-flask/commit/81888077c44e4fd9f09b851aa56dcfea37cf0df1))
+
 ## 3.0.10 - 2026-12-23
 
 ### Fixes
