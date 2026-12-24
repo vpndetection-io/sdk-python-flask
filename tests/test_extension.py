@@ -381,24 +381,43 @@ def test_a_spent_quota_logs_at_error_level_naming_quota_exceeded_once_a_minute(
     assert "quota_exceeded" in caplog.records[0].getMessage()
 
 
-def test_a_failure_that_is_not_quota_exceeded_never_writes_the_line(
-    caplog: pytest.LogCaptureFixture,
+FAILED = MIDDLEWARE["failedLookups"]
+
+
+@pytest.mark.parametrize("fail_closed", [False, True], ids=["fail-open", "fail-closed"])
+@pytest.mark.parametrize("case", FAILED["cases"], ids=lambda c: c["name"])
+def test_a_failed_lookup_is_said_once_and_never_writes_the_quota_line(
+    caplog: pytest.LogCaptureFixture, case: dict[str, Any], fail_closed: bool
 ) -> None:
-    for status in (500, 401, 403, 400):
-        app = app_with(
-            client=serving({"error": "no"}, status=status),
-            ip_selector=fixed_ip,
-            block_condition={"is_vpn": True},
-        )
-        with caplog.at_level("DEBUG", logger="vpndetection"):
-            _, body = get(app)
-        assert body["error"] == "VPNDetectionError" and body["error_kind"] != "quota_exceeded"
-    retry = serving({"error": "slow down"}, status=429, headers={"Retry-After": "7"})
-    app = app_with(client=retry, ip_selector=fixed_ip, block_condition={"is_vpn": True})
+    warnings: list[str] = []
+    failing = serving(case["body"], status=case["status"], headers=case["headers"])
+    options: dict[str, Any] = {
+        "client": failing,
+        "block_condition": FAILED["condition"],
+        "fail_closed": fail_closed,
+        "on_warn": warnings.append,
+    }
     with caplog.at_level("DEBUG", logger="vpndetection"):
-        _, body = get(app)
-    assert body["error_kind"] == "rate_limited"
-    assert caplog.records == []
+        app = app_with(**options)
+        responses = [visit_body(app, None) for _ in range(3)]
+    expect = FAILED["expect"]["failClosed" if fail_closed else "failOpen"]
+    assert [status for status, _ in responses] == [200 if expect["passes"] else 403] * 3
+    assert failing.asked == [PUBLIC_IP] * 3  # type: ignore[attr-defined]
+    if expect["passes"]:
+        assert responses[0][1]["error"] is not None
+        assert responses[0][1]["has_result"] is False
+    # The framework logs a refusal of its own, so only the library's lines are read.
+    records = [record for record in caplog.records if record.name == "vpndetection"]
+    logged = [record.getMessage() for record in records]
+    log = case["log"]
+    if log is None:
+        assert logged == [] and warnings == []
+    elif log["level"] == "error":
+        assert warnings == [] and [r.levelname for r in records] == ["ERROR"]
+        assert log["names"] in logged[0]
+    else:
+        assert logged == [] and len(warnings) == 1 and log["names"] in warnings[0]
+    assert all("quota_exceeded" not in line for line in logged + warnings)
 
 
 def test_a_view_check_judges_a_spent_quota_as_a_failed_lookup() -> None:
@@ -881,3 +900,61 @@ def test_a_bogon_peer_with_a_crawlers_agent_is_no_plan_gap(
     assert body["has_result"] is True and body["error"] is None
     assert sent == [], "a bogon reached the API"
     assert [w for w in warnings if "does not include" in w] == []
+
+
+NO_KEY = MIDDLEWARE["noKey"]
+
+
+@pytest.mark.parametrize("key", NO_KEY["keys"], ids=["none", "empty", "blank"])
+def test_an_app_built_with_no_key_warns_once_and_still_serves(
+    monkeypatch: pytest.MonkeyPatch, key: str | None
+) -> None:
+    api_answering(monkeypatch, None)
+    warnings: list[str] = []
+    app = app_with(api_key=key, on_warn=warnings.append)
+    assert [visit(app, None) for _ in range(2)] == [200, 200]
+    assert len(warnings) == NO_KEY["warnings"]
+    assert NO_KEY["names"] in warnings[0] and "api_key" in warnings[0]
+
+
+LONG_AGENT = MIDDLEWARE["longAgent"]
+
+
+@pytest.mark.parametrize("agent", LONG_AGENT["agents"], ids=["ascii", "multibyte"])
+def test_a_long_agent_is_cut_and_the_visitor_still_refused(agent: dict[str, Any]) -> None:
+    sent: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.params["user_agent"])
+        return httpx.Response(200, json={"ip": LONG_AGENT["ip"], "is_vpn": True})
+
+    header = agent["prefix"] + agent["repeat"] * agent["times"]
+    app = app_with(
+        client=Client(transport=httpx.MockTransport(handle)),
+        block_condition=LONG_AGENT["condition"],
+        allow_bots=True,
+    )
+    response = app.test_client().get(
+        "/", environ_base={"REMOTE_ADDR": LONG_AGENT["ip"], "HTTP_USER_AGENT": header}
+    )
+    assert response.status_code == 403
+    assert len(sent) == LONG_AGENT["expect"]["requests"]
+    assert sent[0].encode() == header.encode()[: agent["sentBytes"]]
+
+
+def test_the_non_public_warning_holds_no_part_of_a_zone() -> None:
+    zoned = MIDDLEWARE["bogonWarning"]["zoned"]
+    warnings: list[str] = []
+    app = app_with(
+        client=serving({}), ip_selector=lambda _r: zoned["ip"], on_warn=warnings.append
+    )
+    assert visit(app, None) == 200
+    [line] = warnings
+    assert zoned["names"] in line and "%" not in line and "forged" not in line
+
+
+def test_an_on_blocked_that_cannot_be_called_is_refused_where_it_is_built() -> None:
+    with pytest.raises(TypeError, match="on_blocked must be callable"):
+        VPNDetection(Flask(__name__), on_blocked="refuse")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="on_blocked must be callable"):
+        block_if({"is_vpn": True}, on_blocked="refuse")  # type: ignore[arg-type]

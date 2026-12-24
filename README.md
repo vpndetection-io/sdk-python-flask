@@ -149,7 +149,7 @@ A condition on `is_hosting` catches scrapers and Googlebot alike (and most relay
 
 The view runs as usual, with `lookup().result` empty and the reason in `lookup().error`. That is the right default for a petition and the wrong one for the organizers' pages. `fail_closed=True`, on the extension or on one `block_if`, refuses until answers come back. [Before you go live](https://docs.vpndetection.io/get-started/production?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask) goes through the cases.
 
-Once your quota is used, every lookup fails that way, and the extension logs `quota_exceeded` as an error, once a minute at most. **It logs no other failure.** With a revoked key, everybody on a VPN signs as before and the only trace is the line that `decide` writes, with `unauthorized` in it. Set an alert on both words.
+The extension logs a failing lookup, each sort once a minute at most: a used-up quota (`quota_exceeded`) and a refused key (`unauthorized` or `forbidden`) as errors, a timeout or a fault on our side as a warning. With a revoked key everybody on a VPN signs as before, so set an alert on `quota_exceeded` and `unauthorized`.
 
 ## What each signature waits for
 
@@ -175,7 +175,7 @@ A misspelled name raises `TypeError` when the app is built, and a condition that
 
 ## What None says
 
-The field isn't part of your plan, and a condition on it matches nobody. The log names a flag or an object you can't have. About a detail missing inside an object, such as `vpn.confidence` on some paid plans, it is silent, so [look at an answer to your own key](https://docs.vpndetection.io/get-started/plans-and-fields?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask#a-missing-field-is-not-false) before you rely on one.
+The field isn't part of your plan, and a condition on it matches nobody. The log names what you can't have, down to a detail such as `vpn.confidence`. Still, [look at an answer to your own key](https://docs.vpndetection.io/get-started/plans-and-fields?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask#a-missing-field-is-not-false) before you rely on one.
 
 ```python
 lookup().result.is_resproxy  # None on a free key
