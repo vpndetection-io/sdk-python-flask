@@ -958,3 +958,20 @@ def test_an_on_blocked_that_cannot_be_called_is_refused_where_it_is_built() -> N
         VPNDetection(Flask(__name__), on_blocked="refuse")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="on_blocked must be callable"):
         block_if({"is_vpn": True}, on_blocked="refuse")  # type: ignore[arg-type]
+
+
+def test_an_on_blocked_that_returns_nothing_still_refuses() -> None:
+    seen: list[str | None] = []
+
+    def note(found: Any) -> Any:
+        seen.append(found.ip)
+
+    client = serving({"is_vpn": True})
+    app = app_with(
+        client=client, ip_selector=fixed_ip, block_condition={"is_vpn": True}, on_blocked=note
+    )
+    assert get(app) == (403, {"error": "access denied"})
+    guard = {"condition": {"is_vpn": True}, "on_blocked": note}
+    app = app_with(guard=guard, client=client, ip_selector=fixed_ip)
+    assert get(app, url="/guarded") == (403, {"error": "access denied"})
+    assert seen == [PUBLIC_IP, PUBLIC_IP], "on_blocked was still asked"
