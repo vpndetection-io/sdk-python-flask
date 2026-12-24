@@ -76,7 +76,7 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
 
 `x_for` is how many proxies of yours a request passes, and every other part of Flask that asks for the visitor's address is right from then on as well. Count them exactly. With `1` behind two proxies, you look up the outer proxy. With `2` behind one, you look up the proxy for most people and, for somebody who sends an `X-Forwarded-For` of their own, whatever they wrote in it. The same goes for anyone who reaches the app around the proxy, so bind it where only the proxy can connect. And check that the proxy writes the header at all: nginx passes on whatever the visitor sent until you [tell it to add its own entry](https://docs.vpndetection.io/get-started/visitor-address?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask).
 
-If your CDN puts the visitor in a header of its own, you can read that instead: `ip_selector=header_ip_selector("CF-Connecting-IP")`, imported from `vpndetection_flask`. It believes the header from any connection, so the CDN has to be the only way in. `xff_ip_selector(1)` reads `X-Forwarded-For` for this extension alone, and a function of your own takes the request and returns an address.
+If your CDN puts the visitor in a header of its own, you can read that instead: `ip_selector=header_ip_selector("CF-Connecting-IP")`, imported from `vpndetection_flask`. It believes the header from any connection, so the CDN has to be the only way in. `xff_ip_selector(1)` reads `X-Forwarded-For` for this extension alone, counting your proxies as `x_for` does (with no number it takes the first entry, which the visitor writes), and a function of your own takes the request and returns an address.
 
 ## Create it outside the app factory
 
@@ -135,7 +135,9 @@ Flask sends images, wrong URLs and the front page past the extension too, and ea
 VPNDetection(
     app,
     api_key=os.environ["VPNDETECTION_API_KEY"],
-    skip=lambda request: request.endpoint not in {"sign", "signers"},
+    skip=lambda request: (
+        request.endpoint not in {"sign", "signers"} and request.blueprint != "organizers"
+    ),
 )
 ```
 
@@ -149,7 +151,7 @@ A condition on `is_hosting` catches scrapers and Googlebot alike (and most relay
 
 The view runs as usual, with `lookup().result` empty and the reason in `lookup().error`. That is the right default for a petition and the wrong one for the organizers' pages. `fail_closed=True`, on the extension or on one `block_if`, refuses until answers come back. [Before you go live](https://docs.vpndetection.io/get-started/production?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask) goes through the cases.
 
-The extension logs a failing lookup, each sort once a minute at most: a used-up quota (`quota_exceeded`) and a refused key (`unauthorized` or `forbidden`) as errors, a timeout or a fault on our side as a warning. With a revoked key everybody on a VPN signs as before, so set an alert on `quota_exceeded` and `unauthorized`.
+The extension logs a failing lookup, each sort once a minute at most: a used-up quota (`quota_exceeded`) and a refused key (`unauthorized` or `forbidden`) as errors, a timeout or a fault on our side as a warning. With a revoked key everybody on a VPN signs as before, so set an alert on `quota_exceeded` and `unauthorized`. An address that can't be read, such as one with a port on it, passes with no line, and only `lookup().error` says so.
 
 ## What each signature waits for
 
