@@ -113,6 +113,7 @@ def block_if(
     registered on, it raises ``RuntimeError``: a check that silently never ran would be
     worse than none.
     """
+    _check_on_blocked(on_blocked)
     refuse = on_blocked or _refuse
 
     def decorate(view: View) -> View:
@@ -180,6 +181,7 @@ class VPNDetection:
         on_blocked: Callable[[Lookup], Response] | None = None,
         **options: Any,
     ) -> None:
+        _check_on_blocked(on_blocked)
         self._on_blocked = on_blocked or _refuse
         self._core: Core[WerkzeugRequest] = Core(
             Options(**options), default_ip_selector, _user_agent
@@ -202,6 +204,16 @@ class VPNDetection:
             # running; merely building one would let the request through.
             return self._on_blocked(found)
         return None
+
+
+def _check_on_blocked(on_blocked: object) -> None:
+    """Refuse an ``on_blocked`` that cannot be called where it is set: left in place, it
+    raised out of every request it should have refused."""
+    if on_blocked is not None and not callable(on_blocked):
+        raise TypeError(
+            "vpndetection: on_blocked must be callable, or None to leave it unset, "
+            f"not {type(on_blocked).__name__}"
+        )
 
 
 def _user_agent(req: WerkzeugRequest) -> str | None:
