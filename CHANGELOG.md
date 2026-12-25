@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.5 are described by their release commits.
 
+## 3.0.12 - 2026-12-25
+
+### Features
+
+- Require vpndetection 6.5.0: text that is no IP address is never looked up ([`06cfb30`](https://github.com/vpndetection-io/sdk-python-flask/commit/06cfb304a0893dfa01d8e20f0e7b3bddf16ce66e))
+
+### Fixes
+
+- A response given as on_blocked is refused where it is set ([`a122e4e`](https://github.com/vpndetection-io/sdk-python-flask/commit/a122e4e9cdf12193f57d3deced5d48ae5428bbfb))
+
 ## 3.0.11 - 2026-12-24
 
 ### Fixes
