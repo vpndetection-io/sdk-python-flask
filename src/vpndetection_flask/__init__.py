@@ -34,7 +34,9 @@ from vpndetection.middleware import (
     Selectors,
     bind_selectors,
 )
+from werkzeug.exceptions import HTTPException
 from werkzeug.wrappers import Request as WerkzeugRequest
+from werkzeug.wrappers import Response as WerkzeugResponse
 
 __all__ = [
     "VPNDetection",
@@ -214,12 +216,14 @@ def _refusal(on_blocked: Callable[[Lookup], Response], found: Lookup) -> Respons
 
 
 def _check_on_blocked(on_blocked: object) -> None:
-    """Refuse an ``on_blocked`` that cannot be called where it is set: left in place, it
-    raised out of every request it should have refused."""
-    if on_blocked is not None and not callable(on_blocked):
+    """Refuse an ``on_blocked`` that cannot be called with the answer where it is set: left
+    in place, it raised out of every request it should have refused. A response, or an HTTP
+    exception, can be called too, as a WSGI app, so it is refused by its type."""
+    ready_made = isinstance(on_blocked, WerkzeugResponse | HTTPException)
+    if on_blocked is not None and (ready_made or not callable(on_blocked)):
         raise TypeError(
-            "vpndetection: on_blocked must be callable, or None to leave it unset, "
-            f"not {type(on_blocked).__name__}"
+            "vpndetection: on_blocked must be callable with the answer, or None to leave it "
+            f"unset, not {type(on_blocked).__name__}"
         )
 
 

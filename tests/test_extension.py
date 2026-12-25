@@ -18,9 +18,11 @@ from typing import Any
 import httpx
 import pytest
 import vpndetection
-from flask import Flask, jsonify
+from flask import Flask, Response, jsonify
 from vpndetection import VPNDetection as Client
+from werkzeug.exceptions import Forbidden
 from werkzeug.serving import make_server
+from werkzeug.wrappers import Response as BaseResponse
 
 from vpndetection_flask import (
     VPNDetection,
@@ -958,6 +960,21 @@ def test_an_on_blocked_that_cannot_be_called_is_refused_where_it_is_built() -> N
         VPNDetection(Flask(__name__), on_blocked="refuse")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="on_blocked must be callable"):
         block_if({"is_vpn": True}, on_blocked="refuse")  # type: ignore[arg-type]
+
+
+# A response and an HTTP exception can be called, as WSGI apps, but not with the answer alone.
+@pytest.mark.parametrize(
+    "ready_made",
+    [Response("no", 403), BaseResponse(status=403), Forbidden()],
+    ids=["a-response", "a-werkzeug-response", "an-http-exception"],
+)
+def test_a_ready_made_answer_as_on_blocked_is_refused_where_it_is_built(
+    ready_made: Any,
+) -> None:
+    with pytest.raises(TypeError, match="on_blocked must be callable"):
+        VPNDetection(Flask(__name__), on_blocked=ready_made)
+    with pytest.raises(TypeError, match="on_blocked must be callable"):
+        block_if({"is_vpn": True}, on_blocked=ready_made)
 
 
 def test_an_on_blocked_that_returns_nothing_still_refuses() -> None:
