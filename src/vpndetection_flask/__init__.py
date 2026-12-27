@@ -80,12 +80,17 @@ xff_ip_selector = _SELECTORS.xff
 header_ip_selector = _SELECTORS.header
 
 
+# Where a request's answer is kept, and that `skip` claimed it.
+_FOUND = "vpndetection.lookup"
+_SKIPPED = "vpndetection.skipped"
+
+
 def lookup() -> Lookup | None:
     """What the extension found out about this visitor.
 
     None when the extension has not run for this request, or when ``skip`` claimed it.
     """
-    return getattr(g, "vpndetection", None)
+    return request.environ.get(_FOUND)
 
 
 def block_if(
@@ -130,7 +135,7 @@ def block_if(
         def refusal() -> Response | None:
             found = lookup()
             if found is None:
-                if g.get("vpndetection_skipped", False):
+                if request.environ.get(_SKIPPED, False):
                     return None
                 raise RuntimeError(
                     "vpndetection: block_if found no answer on this request; register the "
@@ -198,15 +203,13 @@ class VPNDetection:
         app.before_request(self._before_request)
 
     def _before_request(self) -> Response | None:
-        # `g` lives as long as the app context, which a pushed one carries across requests,
-        # so nothing an earlier request left is read for this one.
-        g.pop("vpndetection", None)
-        g.pop("vpndetection_skipped", None)
         found = self._core.evaluate(request)
         if found is None:
-            g.vpndetection_skipped = True
+            request.environ[_SKIPPED] = True
             return None
-        g.vpndetection = found
+        # On the request's environ, which is this request's alone. `g` is the app context's,
+        # and a pushed one, or a request the app makes to itself, shares it.
+        request.environ[_FOUND] = g.vpndetection = found
         if found.blocked:
             # Returning a response from before_request is what STOPS the view from
             # running; merely building one would let the request through.

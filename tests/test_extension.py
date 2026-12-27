@@ -1023,3 +1023,23 @@ def test_a_skipped_request_reads_no_answer_an_earlier_one_left() -> None:
         visitor = app.test_client()
         assert visitor.get("/").get_json()["attached"] is True
         assert visitor.get("/skipped").get_json()["attached"] is False
+
+
+def test_a_skipped_request_the_app_makes_to_itself_leaves_the_visitor_judged() -> None:
+    app = Flask(__name__)
+    VPNDetection(
+        app,
+        client=serving({"is_vpn": True}),
+        ip_selector=lambda _: PUBLIC_IP,
+        skip=lambda request: request.path == "/health",
+    )
+    app.route("/health")(lambda: "ok")
+
+    @app.before_request
+    def ask_itself() -> None:
+        if lookup() is not None:
+            app.test_client().get("/health")
+
+    app.route("/guarded")(block_if({"is_vpn": True})(describe))
+
+    assert app.test_client().get("/guarded").status_code == 403
