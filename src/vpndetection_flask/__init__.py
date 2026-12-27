@@ -21,7 +21,7 @@ from functools import wraps
 from inspect import iscoroutinefunction
 from typing import Any, TypeVar
 
-from flask import Flask, Response, current_app, g, jsonify, request
+from flask import Flask, Response, g, jsonify, request
 from vpndetection.middleware import (
     Conditions,
     Core,
@@ -111,9 +111,9 @@ def block_if(
     decorator is applied.
 
     A request ``skip`` claimed carries no answer and reaches the view, and so does one
-    whose lookup failed unless you set ``fail_closed``. On an app the extension is not
-    registered on, it raises ``RuntimeError``: a check that silently never ran would be
-    worse than none.
+    whose lookup failed unless you set ``fail_closed``. On a request the extension never
+    saw, an app it is not registered on or a ``before_request`` that runs ahead of it, it
+    raises ``RuntimeError``: a check that silently never ran would be worse than none.
     """
     _check_on_blocked(on_blocked)
     refuse = on_blocked or _refuse
@@ -130,11 +130,12 @@ def block_if(
         def refusal() -> Response | None:
             found = lookup()
             if found is None:
-                if "vpndetection" in current_app.extensions:
+                if g.get("vpndetection_skipped", False):
                     return None
                 raise RuntimeError(
                     "vpndetection: block_if found no answer on this request; register the "
-                    "VPNDetection extension on the app"
+                    "VPNDetection extension on the app, before any before_request that uses "
+                    "block_if"
                 )
             return _refusal(refuse, found) if guard.blocks(found) else None
 
@@ -197,8 +198,13 @@ class VPNDetection:
         app.before_request(self._before_request)
 
     def _before_request(self) -> Response | None:
+        # `g` lives as long as the app context, which a pushed one carries across requests,
+        # so nothing an earlier request left is read for this one.
+        g.pop("vpndetection", None)
+        g.pop("vpndetection_skipped", None)
         found = self._core.evaluate(request)
         if found is None:
+            g.vpndetection_skipped = True
             return None
         g.vpndetection = found
         if found.blocked:

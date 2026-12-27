@@ -992,3 +992,34 @@ def test_an_on_blocked_that_returns_nothing_still_refuses() -> None:
     app = app_with(guard=guard, client=client, ip_selector=fixed_ip)
     assert get(app, url="/guarded") == (403, {"error": "access denied"})
     assert seen == [PUBLIC_IP, PUBLIC_IP], "on_blocked was still asked"
+
+
+def test_block_if_that_runs_ahead_of_the_extension_is_an_error() -> None:
+    """Its view guard found no answer and let the request by, since the app had the
+    extension: a visitor the condition names was served."""
+    app = Flask(__name__)
+    app.testing = True
+    app.before_request(block_if({"is_vpn": True})(lambda: None))
+    VPNDetection(app, client=serving({"is_vpn": True}), ip_selector=lambda _: PUBLIC_IP)
+    app.route("/guarded")(describe)
+
+    with pytest.raises(RuntimeError, match="before any before_request"):
+        app.test_client().get("/guarded")
+
+
+def test_a_skipped_request_reads_no_answer_an_earlier_one_left() -> None:
+    app = Flask(__name__)
+    VPNDetection(
+        app,
+        client=serving({"is_vpn": True}),
+        ip_selector=lambda _: PUBLIC_IP,
+        skip=lambda request: request.path == "/skipped",
+    )
+    app.route("/")(describe)
+    app.route("/skipped")(describe)
+
+    # A pushed app context, and so its `g`, outlives each request made under it.
+    with app.app_context():
+        visitor = app.test_client()
+        assert visitor.get("/").get_json()["attached"] is True
+        assert visitor.get("/skipped").get_json()["attached"] is False
