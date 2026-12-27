@@ -2,6 +2,15 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.5 are described by their release commits.
 
+## 3.0.13 - 2026-12-27
+
+### Fixes
+
+- Require vpndetection 6.5.1: a wrong base URL is logged, and an async skip is refused ([`a92b006`](https://github.com/vpndetection-io/sdk-python-flask/commit/a92b0064f729313fb14b7c4112de09c5de5533cf))
+- block_if raises on a request the extension never saw, instead of letting it in ([`d314b2a`](https://github.com/vpndetection-io/sdk-python-flask/commit/d314b2ad45719486f73411f31f1f5c76963ed95f))
+- Package metadata: list Python 3.15 ([`f6ea9b1`](https://github.com/vpndetection-io/sdk-python-flask/commit/f6ea9b16f4e39f20c71513f7bfb225d828faa860))
+- The answer and a skip are kept with their own request ([`54eb8b2`](https://github.com/vpndetection-io/sdk-python-flask/commit/54eb8b297f3b13ef32b0cb9e985262700a083de8))
+
 ## 3.0.12 - 2026-12-25
 
 ### Features
