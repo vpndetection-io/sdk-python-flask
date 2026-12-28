@@ -242,16 +242,19 @@ def test_on_blocked_replaces_the_refusal() -> None:
 
 def test_skip_leaves_the_request_untouched() -> None:
     client = serving({"is_vpn": True})
-    status, body = get(
-        app_with(
-            client=client,
-            ip_selector=fixed_ip,
-            block_condition={"is_vpn": True},
-            skip=lambda request: request.path == "/",
-        )
+    app = app_with(
+        client=client,
+        ip_selector=fixed_ip,
+        block_condition={"is_vpn": True},
+        skip=lambda request: request.path == "/",
     )
+    app.route("/judged", endpoint="judged")(describe)
+    status, body = get(app)
     assert status == 200 and body["attached"] is False
     assert client.asked == []
+    # A path it does not claim is judged, so this fails with the middleware taken out.
+    assert get(app, url="/judged")[0] == 403
+    assert client.asked == [PUBLIC_IP]
 
 
 def test_a_failing_lookup_lets_the_visitor_through() -> None:
@@ -1043,3 +1046,66 @@ def test_a_skipped_request_the_app_makes_to_itself_leaves_the_visitor_judged() -
     app.route("/guarded")(block_if({"is_vpn": True})(describe))
 
     assert app.test_client().get("/guarded").status_code == 403
+
+
+async def refuse_later(found: Any) -> Any:
+    await asyncio.sleep(0)
+    return jsonify({"why": "later"}), 451
+
+
+async def note_later(found: Any) -> Any:
+    await asyncio.sleep(0)
+
+
+class RefuseLater:
+    async def __call__(self, found: Any) -> Any:
+        return await refuse_later(found)
+
+
+ASYNC_REFUSALS: dict[str, tuple[Any, tuple[int, dict[str, Any]]]] = {
+    "async-def": (refuse_later, (451, {"why": "later"})),
+    "returns-nothing": (note_later, (403, {"error": "access denied"})),
+    "async-call": (RefuseLater(), (451, {"why": "later"})),
+}
+
+
+async def describe_later() -> Any:
+    return describe()
+
+
+@pytest.mark.parametrize("name", ASYNC_REFUSALS)
+@pytest.mark.parametrize("url", ["/", "/later"])
+def test_an_async_on_blocked_answers_for_the_extension(name: str, url: str) -> None:
+    on_blocked, expected = ASYNC_REFUSALS[name]
+    app = app_with(
+        client=serving({"is_vpn": True}),
+        ip_selector=fixed_ip,
+        block_condition={"is_vpn": True},
+        on_blocked=on_blocked,
+    )
+    app.route("/later", endpoint="later")(describe_later)
+    assert get(app, url=url) == expected
+
+
+@pytest.mark.parametrize("name", ASYNC_REFUSALS)
+@pytest.mark.parametrize("url", ["/guarded", "/later"])
+def test_an_async_on_blocked_answers_for_block_if(name: str, url: str) -> None:
+    on_blocked, expected = ASYNC_REFUSALS[name]
+    guard = {"condition": {"is_vpn": True}, "on_blocked": on_blocked}
+    app = app_with(guard=guard, client=serving({"is_vpn": True}), ip_selector=fixed_ip)
+    app.route("/later", endpoint="later")(block_if(**guard)(describe_later))
+    assert get(app, url=url) == expected
+
+
+@pytest.mark.parametrize("name", ASYNC_REFUSALS)
+def test_an_async_on_blocked_without_asgiref_is_refused_where_it_is_set(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setattr("vpndetection_flask.find_spec", lambda _: None)
+    on_blocked = ASYNC_REFUSALS[name][0]
+    with pytest.raises(RuntimeError, match=r"flask\[async\]"):
+        VPNDetection(client=serving({"is_vpn": True}), on_blocked=on_blocked)
+    with pytest.raises(RuntimeError, match=r"flask\[async\]"):
+        block_if({"is_vpn": True}, on_blocked=on_blocked)
+    # A sync one needs nothing more.
+    VPNDetection(client=serving({"is_vpn": True}), on_blocked=lambda found: jsonify({}))
