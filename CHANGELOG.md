@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.5 are described by their release commits.
 
+## 3.0.14 - 2026-12-28
+
+### Features
+
+- Require vpndetection 6.6.0: a proxy answer says how the address matched ([`1456931`](https://github.com/vpndetection-io/sdk-python-flask/commit/1456931d55a6808d22af23bfaae4f33c52fbcc44))
+
+### Fixes
+
+- An async def on_blocked answers a refused visitor ([`bb1762b`](https://github.com/vpndetection-io/sdk-python-flask/commit/bb1762bdb522cd7e4a183710e9b9babd20432d39))
+
 ## 3.0.13 - 2026-12-27
 
 ### Fixes
