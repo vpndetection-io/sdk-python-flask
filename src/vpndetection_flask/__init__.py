@@ -16,12 +16,13 @@ the parts that are genuinely Flask-shaped.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from functools import wraps
-from inspect import iscoroutinefunction
+from importlib.util import find_spec
+from inspect import isawaitable, iscoroutinefunction
 from typing import Any, TypeVar
 
-from flask import Flask, Response, g, jsonify, request
+from flask import Flask, Response, current_app, g, jsonify, request
 from vpndetection.middleware import (
     Conditions,
     Core,
@@ -96,7 +97,7 @@ def lookup() -> Lookup | None:
 def block_if(
     condition: Conditions,
     *,
-    on_blocked: Callable[[Lookup], Response] | None = None,
+    on_blocked: Callable[[Lookup], Response | Awaitable[Response]] | None = None,
     fail_closed: bool = False,
     on_missing_field: MissingFieldAction = "warn",
     on_warn: Callable[[str], None] | None = None,
@@ -115,6 +116,9 @@ def block_if(
     own condition reports it. A condition that constrains nothing is refused when the
     decorator is applied.
 
+    ``on_blocked`` may be ``async def``, on a sync view too, with Flask's ``async`` extra
+    installed; without it, one is refused when the decorator is applied.
+
     A request ``skip`` claimed carries no answer and reaches the view, and so does one
     whose lookup failed unless you set ``fail_closed``. On a request the extension never
     saw, an app it is not registered on or a ``before_request`` that runs ahead of it, it
@@ -132,7 +136,7 @@ def block_if(
             name=f"block_if on {getattr(view, '__qualname__', view)}",
         )
 
-        def refusal() -> Response | None:
+        def refusal() -> Any:
             found = lookup()
             if found is None:
                 if request.environ.get(_SKIPPED, False):
@@ -150,7 +154,7 @@ def block_if(
             async def guarded_async(*args: Any, **kwargs: Any) -> Any:
                 refused = refusal()
                 if refused is not None:
-                    return refused
+                    return await _resolved(refused)
                 return await view(*args, **kwargs)
 
             return guarded_async  # type: ignore[return-value]
@@ -159,7 +163,7 @@ def block_if(
         def guarded(*args: Any, **kwargs: Any) -> Any:
             refused = refusal()
             if refused is not None:
-                return refused
+                return _finished(refused)
             return view(*args, **kwargs)
 
         return guarded  # type: ignore[return-value]
@@ -186,7 +190,7 @@ class VPNDetection:
         self,
         app: Flask | None = None,
         *,
-        on_blocked: Callable[[Lookup], Response] | None = None,
+        on_blocked: Callable[[Lookup], Response | Awaitable[Response]] | None = None,
         **options: Any,
     ) -> None:
         _check_on_blocked(on_blocked)
@@ -202,7 +206,7 @@ class VPNDetection:
         app.extensions.setdefault("vpndetection", self)
         app.before_request(self._before_request)
 
-    def _before_request(self) -> Response | None:
+    def _before_request(self) -> Any:
         found = self._core.evaluate(request)
         if found is None:
             request.environ[_SKIPPED] = True
@@ -213,26 +217,52 @@ class VPNDetection:
         if found.blocked:
             # Returning a response from before_request is what STOPS the view from
             # running; merely building one would let the request through.
-            return _refusal(self._on_blocked, found)
+            return _finished(_refusal(self._on_blocked, found))
         return None
 
 
-def _refusal(on_blocked: Callable[[Lookup], Response], found: Lookup) -> Response:
-    """What ``on_blocked`` answers a refused visitor with. Flask reads None as carry on, so
-    one that only logs, or forgets its ``return``, would let the visitor in."""
+def _refusal(on_blocked: Callable[[Lookup], Any], found: Lookup) -> Any:
+    """What ``on_blocked`` answers a refused visitor with, to be awaited where it is
+    ``async def``. Flask reads None as carry on, so one that only logs, or forgets its
+    ``return``, would let the visitor in."""
     answer = on_blocked(found)
+    if isawaitable(answer):
+        return _refusal_when_done(answer, found)
     return _refuse(found) if answer is None else answer
 
 
+async def _refusal_when_done(answer: Awaitable[Any], found: Lookup) -> Any:
+    response = await answer
+    return _refuse(found) if response is None else response
+
+
+async def _resolved(response: Any) -> Any:
+    return await response if isawaitable(response) else response
+
+
+def _finished(response: Any) -> Any:
+    """``response`` for a caller that cannot await it, an ``async def`` ``on_blocked``'s run to
+    its end by the app's ``ensure_sync``, as Flask runs an async view."""
+    return current_app.ensure_sync(_resolved)(response) if isawaitable(response) else response
+
+
 def _check_on_blocked(on_blocked: object) -> None:
-    """Refuse an ``on_blocked`` that cannot be called with the answer where it is set: left
-    in place, it raised out of every request it should have refused. A response, or an HTTP
+    """Refuse an ``on_blocked`` that cannot be called with the answer, or awaited, where it is
+    set: left in place, it raised out of every request it should have refused. A response, or an HTTP
     exception, can be called too, as a WSGI app, so it is refused by its type."""
     ready_made = isinstance(on_blocked, WerkzeugResponse | HTTPException)
     if on_blocked is not None and (ready_made or not callable(on_blocked)):
         raise TypeError(
             "vpndetection: on_blocked must be callable with the answer, or None to leave it "
             f"unset, not {type(on_blocked).__name__}"
+        )
+    asynchronous = iscoroutinefunction(on_blocked) or iscoroutinefunction(
+        getattr(on_blocked, "__call__", None)  # noqa: B004 - the object's own async __call__
+    )
+    if asynchronous and find_spec("asgiref") is None:
+        raise RuntimeError(
+            "vpndetection: an async on_blocked needs Flask's async extra: "
+            'pip install "flask[async]"'
         )
 
 

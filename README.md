@@ -125,7 +125,7 @@ def no_hidden_organizers():
 
 For the whole app, pass `block_condition={"is_tor": True}` to `VPNDetection`. A list, as above, refuses whoever matches any of its conditions; inside one condition everything has to match, as in `{"is_vpn": True, "location": {"country": "SG"}}`. `False` counts for nothing in a condition, so "servers, but not relays" is a job for `decide`. What else fits in one is in [Block VPN and Tor traffic](https://docs.vpndetection.io/get-started/web-apps?utm_source=readme&utm_medium=referral&utm_campaign=sdk-python-flask).
 
-To refuse in your own words, `on_blocked` gets the lookup and returns what a view would: `lambda found: (render_template("no_tor.html"), 403)`. With `lambda found: abort(403)` your app's own error page answers.
+To refuse in your own words, `on_blocked` gets the lookup and returns what a view would: `lambda found: (render_template("no_tor.html"), 403)`. With `lambda found: abort(403)` your app's own error page answers. An `async def` one needs `pip install "flask[async]"`, as an async view does.
 
 ## Leave out the endpoints nobody abuses
 
