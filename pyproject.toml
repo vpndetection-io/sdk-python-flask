@@ -25,14 +25,14 @@ classifiers = [
     "Topic :: Security",
     "Typing :: Typed",
 ]
-dependencies = ["vpndetection>=6.5.1,<7", "flask>=3.0"]
+dependencies = ["vpndetection>=6.6.0,<7", "flask>=3.0"]
 
 [project.urls]
 Homepage = "https://vpndetection.io"
 Source = "https://github.com/vpndetection-io/sdk-python-flask"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "mypy>=1.11", "ruff>=0.6"]
+dev = ["pytest>=8", "mypy>=1.11", "ruff>=0.6", "flask[async]>=3.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vpndetection_flask"]
