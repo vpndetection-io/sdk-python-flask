@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.5 are described by their release commits.
 
+## 3.0.15 - 2026-12-29
+
+### Fixes
+
+- Require vpndetection 6.6.1: an address written with its port is no longer let through ([`de65f3b`](https://github.com/vpndetection-io/sdk-python-flask/commit/de65f3b8e9c45580a9d10e1d76a01c56abb38b84))
+- Keep the answer on the request object, not on its environ ([`7911fc7`](https://github.com/vpndetection-io/sdk-python-flask/commit/7911fc7a30075b1992e5a57f67d420f0df1d4d99))
+
 ## 3.0.14 - 2026-12-28
 
 ### Features
