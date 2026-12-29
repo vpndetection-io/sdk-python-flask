@@ -22,7 +22,7 @@ from importlib.util import find_spec
 from inspect import isawaitable, iscoroutinefunction
 from typing import Any, TypeVar
 
-from flask import Flask, Response, current_app, g, jsonify, request
+from flask import Flask, Response, current_app, g, has_request_context, jsonify, request
 from vpndetection.middleware import (
     Conditions,
     Core,
@@ -81,9 +81,9 @@ xff_ip_selector = _SELECTORS.xff
 header_ip_selector = _SELECTORS.header
 
 
-# Where a request's answer is kept, and that `skip` claimed it.
-_FOUND = "vpndetection.lookup"
-_SKIPPED = "vpndetection.skipped"
+# Where a request object keeps its answer, and that `skip` claimed it.
+_FOUND = "_vpndetection_lookup"
+_SKIPPED = "_vpndetection_skipped"
 
 
 def lookup() -> Lookup | None:
@@ -91,7 +91,11 @@ def lookup() -> Lookup | None:
 
     None when the extension has not run for this request, or when ``skip`` claimed it.
     """
-    return request.environ.get(_FOUND)
+    # A ``teardown_appcontext`` handler runs with no request context left, only ``g``.
+    found: Lookup | None = (
+        getattr(request, _FOUND, None) if has_request_context() else g.get("vpndetection")
+    )
+    return found
 
 
 def block_if(
@@ -137,9 +141,10 @@ def block_if(
         )
 
         def refusal() -> Any:
-            found = lookup()
+            # The request's own, never what ``g`` holds.
+            found: Lookup | None = getattr(request, _FOUND, None)
             if found is None:
-                if request.environ.get(_SKIPPED, False):
+                if getattr(request, _SKIPPED, False):
                     return None
                 raise RuntimeError(
                     "vpndetection: block_if found no answer on this request; register the "
@@ -209,11 +214,13 @@ class VPNDetection:
     def _before_request(self) -> Any:
         found = self._core.evaluate(request)
         if found is None:
-            request.environ[_SKIPPED] = True
+            setattr(request, _SKIPPED, True)
             return None
-        # On the request's environ, which is this request's alone. `g` is the app context's,
-        # and a pushed one, or a request the app makes to itself, shares it.
-        request.environ[_FOUND] = g.vpndetection = found
+        # On the request object, which is this request's alone. `g` is the app context's, which
+        # a pushed one, or a request the app makes to itself, shares, and the environ can be
+        # handed on to another app.
+        setattr(request, _FOUND, found)
+        g.vpndetection = found
         if found.blocked:
             # Returning a response from before_request is what STOPS the view from
             # running; merely building one would let the request through.

@@ -1122,3 +1122,37 @@ def test_an_address_written_with_its_port_is_still_refused() -> None:
     status, _ = get(app, headers={"X-Real-IP": f"{PUBLIC_IP}:51234"})
 
     assert status == 403 and client.asked == [PUBLIC_IP]  # type: ignore[attr-defined]
+
+
+def test_block_if_in_an_app_the_environ_is_handed_to_is_an_error() -> None:
+    inner = Flask("inner")
+    inner.testing = True
+    inner.route("/forward")(block_if({"is_vpn": True})(describe))
+    outer = app_with(
+        client=serving({"is_vpn": True}),
+        ip_selector=fixed_ip,
+        skip=lambda incoming: incoming.path == "/forward",
+    )
+    outer.testing = True
+    outer.add_url_rule("/forward", "forward", lambda: inner)
+
+    with pytest.raises(RuntimeError, match="found no answer"):
+        outer.test_client().get("/forward")
+
+
+def test_lookup_with_an_app_context_and_no_request_is_none() -> None:
+    with app_with(client=serving({"is_vpn": True})).app_context():
+        assert lookup() is None
+
+
+def test_lookup_answers_in_a_teardown_appcontext_handler() -> None:
+    app = app_with(client=serving({"is_vpn": True}), ip_selector=fixed_ip)
+    seen: list[str | None] = []
+
+    @app.teardown_appcontext
+    def note(_error: BaseException | None) -> None:
+        found = lookup()
+        seen.append(found.ip if found else None)
+
+    get(app)
+    assert seen == [PUBLIC_IP]
