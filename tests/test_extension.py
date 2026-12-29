@@ -1109,3 +1109,16 @@ def test_an_async_on_blocked_without_asgiref_is_refused_where_it_is_set(
         block_if({"is_vpn": True}, on_blocked=on_blocked)
     # A sync one needs nothing more.
     VPNDetection(client=serving({"is_vpn": True}), on_blocked=lambda found: jsonify({}))
+
+
+def test_an_address_written_with_its_port_is_still_refused() -> None:
+    client = serving({"is_vpn": True})
+    app = app_with(
+        client=client,
+        ip_selector=header_ip_selector("X-Real-IP"),
+        block_condition={"is_vpn": True},
+    )
+
+    status, _ = get(app, headers={"X-Real-IP": f"{PUBLIC_IP}:51234"})
+
+    assert status == 403 and client.asked == [PUBLIC_IP]  # type: ignore[attr-defined]
