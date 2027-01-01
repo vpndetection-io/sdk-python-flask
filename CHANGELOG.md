@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.5 are described by their release commits.
 
+## 3.0.16 - 2027-01-01
+
+### Fixes
+
+- Require vpndetection 6.6.2 to reject ambiguous base URLs ([`6dd286a`](https://github.com/vpndetection-io/sdk-python-flask/commit/6dd286a76f2d545c39a6bf45dbf602607fc15822))
+
 ## 3.0.15 - 2026-12-29
 
 ### Fixes
