@@ -25,7 +25,7 @@ classifiers = [
     "Topic :: Security",
     "Typing :: Typed",
 ]
-dependencies = ["vpndetection>=6.6.1,<7", "flask>=3.0"]
+dependencies = ["vpndetection>=6.6.2,<7", "flask>=3.0"]
 
 [project.urls]
 Homepage = "https://vpndetection.io"
